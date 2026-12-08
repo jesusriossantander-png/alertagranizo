@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0f172a">
+<meta name="description" content="Aviso de granizo cerca de tu ubicación con el radar de Contingencias Climáticas de Mendoza.">
+<title>Alerta Granizo</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  :root{--bg:#0f172a;--card:#1e293b;--tx:#e2e8f0;--mut:#94a3b8;--ok:#16a34a;--low:#eab308;--mid:#f97316;--high:#dc2626}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  body{display:flex;flex-direction:column}
+  header{padding:10px 14px calc(10px);display:flex;align-items:center;gap:10px}
+  header h1{font-size:17px;margin:0;flex:1}
+  header button{background:none;border:0;color:var(--tx);font-size:22px;cursor:pointer}
+  #status{margin:0 12px;border-radius:14px;padding:14px 16px;background:var(--card);transition:background .3s}
+  #status .lvl{font-size:24px;font-weight:800;letter-spacing:.5px}
+  #status .msg{font-size:15px;margin-top:4px;line-height:1.35}
+  #status .meta{font-size:12px;color:rgba(255,255,255,.75);margin-top:8px}
+  #status.l0{background:var(--ok)} #status.l1{background:var(--low);color:#111}
+  #status.l1 .meta{color:rgba(0,0,0,.65)} #status.l2{background:var(--mid)} #status.l3{background:var(--high);animation:pulse 1s infinite alternate}
+  @keyframes pulse{to{filter:brightness(1.25)}}
+  #map{flex:1;margin:10px 12px;border-radius:14px;min-height:240px}
+  .row{display:flex;gap:8px;margin:0 12px 12px}
+  .row button{flex:1;padding:13px 8px;border-radius:12px;border:0;font-size:15px;font-weight:600;cursor:pointer;background:var(--card);color:var(--tx)}
+  .row button.pri{background:#2563eb}
+  #ack{display:none;background:#fff;color:#b91c1c}
+  dialog{background:var(--card);color:var(--tx);border:0;border-radius:16px;width:min(420px,92vw);padding:18px}
+  dialog::backdrop{background:rgba(0,0,0,.6)}
+  dialog label{display:block;font-size:14px;margin:12px 0 4px;color:var(--mut)}
+  dialog input{width:100%;padding:10px;border-radius:10px;border:1px solid #334155;background:#0f172a;color:var(--tx);font-size:15px}
+  dialog .two{display:flex;gap:8px} dialog .two>div{flex:1}
+  dialog menu{display:flex;gap:8px;padding:0;margin:18px 0 0}
+  dialog menu button{flex:1;padding:12px;border-radius:10px;border:0;font-weight:600;cursor:pointer}
+  .note{font-size:12px;color:var(--mut);line-height:1.4;margin-top:10px}
+  .legend{background:rgba(15,23,42,.85);color:#e2e8f0;padding:6px 8px;border-radius:8px;font-size:11px;line-height:1.5}
+  .legend i{display:inline-block;width:12px;height:10px;margin-right:4px;vertical-align:middle}
+</style>
+</head>
+<body>
+<header>
+  <h1>⛈️ Alerta Granizo</h1>
+  <button id="btnCfg" aria-label="Ajustes">⚙️</button>
+</header>
+
+<section id="status" class="l0">
+  <div class="lvl" id="lvl">Iniciando…</div>
+  <div class="msg" id="msg">Tocá «Usar mi GPS» para fijar el punto a vigilar.</div>
+  <div class="meta" id="meta"></div>
+</section>
+
+<div id="map"></div>
+
+<div class="row">
+  <button class="pri" id="btnGps">📍 Usar mi GPS</button>
+  <button id="btnNow">🔄 Revisar ahora</button>
+  <button id="ack">🔕 Silenciar</button>
+</div>
+
+<dialog id="cfg">
+  <h3 style="margin:0">Ajustes</h3>
+  <label>Radio de vigilancia (km)</label>
+  <input id="cRadius" type="number" min="5" max="100" step="5">
+  <div class="two">
+    <div><label>Satélite: umbral alto (°C)</label><input id="cHigh" type="number" step="1"></div>
+    <div><label>Satélite: umbral medio (°C)</label><input id="cMid" type="number" step="1"></div>
+  </div>
+  <label>Revisar cada (minutos)</label>
+  <input id="cEvery" type="number" min="3" max="30" step="1">
+  <p class="note">El nivel se calcula con el radar de la Dirección de Contingencias Climáticas de Mendoza: 45 dBZ = lluvia fuerte, 54 dBZ = posible granizo, 57 dBZ o más = granizo probable. Si el radar no tiene datos recientes, se usa el satélite GOES-19 (temperatura de topes nubosos; los umbrales de abajo son para el satélite). Con el permiso de notificaciones aceptado, te avisa aunque el celular esté bloqueado. También podés tocar el mapa (pulsación larga) para mover el punto a mano.</p>
+  <menu>
+    <button id="cCancel" style="background:#334155;color:#e2e8f0">Cancelar</button>
+    <button id="cSave" style="background:#2563eb;color:#fff">Guardar</button>
+  </menu>
+</dialog>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+"use strict";
+/* ====== Paleta oficial GIBS "Clean_Longwave_Infrared_Window_Band" (°C) ======
+   Colores fríos (-92 a -19 °C). Por encima de -19 °C la paleta es gris (nube baja / suelo). */
+const PALETTE = [
+ [255,255,255,-91.6],[127,0,127,-90.6],[140,13,135,-89.6],[153,25,142,-88.6],[165,38,150,-87.6],
+ [178,51,157,-86.6],[191,64,165,-85.6],[204,76,173,-84.6],[217,89,180,-83.6],[229,102,188,-82.6],
+ [242,114,195,-81.6],[255,127,203,-80.6],[230,230,230,-79.6],[204,204,204,-78.6],[177,177,177,-77.6],
+ [155,155,155,-76.6],[129,129,129,-75.6],[102,102,102,-74.6],[76,76,76,-73.6],[54,54,54,-72.6],
+ [27,27,27,-71.6],[5,5,5,-70.6],[26,0,0,-69.6],[51,0,0,-68.6],[77,0,0,-67.6],[102,0,0,-66.6],
+ [128,0,0,-65.6],[153,0,0,-64.6],[179,0,0,-63.6],[204,0,0,-62.6],[230,0,0,-61.6],[255,0,0,-60.6],
+ [255,26,0,-59.6],[255,51,0,-58.6],[255,77,0,-57.6],[255,102,0,-56.6],[255,128,0,-55.6],[255,153,0,-54.6],
+ [255,179,0,-53.6],[255,204,0,-52.6],[255,230,0,-51.6],[255,255,0,-50.6],[230,255,0,-49.6],[204,255,0,-48.6],
+ [179,255,0,-47.6],[153,255,0,-46.6],[128,255,0,-45.6],[102,255,0,-44.6],[77,255,0,-43.6],[51,255,0,-42.6],
+ [26,255,0,-41.6],[0,255,0,-40.6],[0,234,10,-39.6],[0,212,19,-38.6],[0,191,29,-37.6],[0,170,38,-36.6],
+ [0,149,48,-35.6],[0,128,58,-34.6],[0,106,67,-33.6],[0,85,77,-32.6],[0,64,86,-31.6],[0,42,96,-30.85],
+ [0,21,105,-30.35],[0,0,115,-29.85],[0,0,125,-29.35],[0,13,122,-28.85],[0,26,129,-28.35],[0,38,136,-27.85],
+ [0,51,143,-27.35],[0,64,150,-26.85],[0,76,157,-26.35],[0,89,164,-25.85],[0,102,171,-25.35],[0,115,178,-24.85],
+ [0,128,185,-24.35],[0,140,192,-23.85],[0,153,199,-23.35],[0,166,206,-22.85],[0,178,213,-22.35],
+ [0,191,220,-21.85],[0,204,227,-21.35],[0,217,234,-20.85],[0,230,241,-20.35],[0,242,248,-19.85],[0,255,255,-19.35]
+];
+const COLORED = PALETTE.filter(p => !(p[0]===p[1] && p[1]===p[2]));          // entradas no grises
+const COLD_GRAY = PALETTE.filter(p => p[0]===p[1] && p[1]===p[2]);          // grises de topes muy fríos
+const WARM = 0;      // valor simbólico para "nube baja / suelo" (> -19 °C)
+const NODATA = NaN;
+
+/** Decodifica la imagen RGBA a temperaturas (°C). Devuelve Float32Array. */
+function decode(rgba, w, h){
+  const T = new Float32Array(w*h);
+  const gray = new Uint8Array(w*h);   // 1 = pixel gris ambiguo
+  for (let i=0, p=0; i<w*h; i++, p+=4){
+    const r=rgba[p], g=rgba[p+1], b=rgba[p+2], a=rgba[p+3];
+    if (a < 128){ T[i]=NODATA; continue; }
+    if (Math.abs(r-g)<=3 && Math.abs(g-b)<=3){ T[i]=WARM; gray[i]=1; continue; }
+    let best=1e9, bt=WARM;
+    for (const c of COLORED){
+      const d=(r-c[0])**2+(g-c[1])**2+(b-c[2])**2;
+      if (d<best){best=d; bt=c[3];}
+    }
+    T[i] = best < 1600 ? bt : WARM;
+  }
+  // Los grises rodeados de núcleos muy fríos (≤ -66 °C o púrpura) son topes de -70 a -92 °C.
+  for (let pass=0; pass<3; pass++){
+    for (let y=0; y<h; y++) for (let x=0; x<w; x++){
+      const i=y*w+x; if (!gray[i]) continue;
+      let cold=false;
+      for (let dy=-2; dy<=2 && !cold; dy++) for (let dx=-2; dx<=2; dx++){
+        const xx=x+dx, yy=y+dy; if (xx<0||yy<0||xx>=w||yy>=h) continue;
+        const j=yy*w+xx; if (!gray[j] && T[j] <= -66){ cold=true; break; }
+      }
+      if (cold){
+        const p=i*4, v=rgba[p];
+        let best=1e9, bt=-75;
+        for (const c of COLD_GRAY){ const d=Math.abs(v-c[0]); if (d<best){best=d; bt=c[3];} }
+        T[i]=bt; gray[i]=0;
+      }
+    }
+  }
+  return T;
+}
+
+/* ====== Utilidades ====== */
+const R_EARTH = 6371;
+function distKm(la1,lo1,la2,lo2){
+  const r=Math.PI/180, dLa=(la2-la1)*r, dLo=(lo2-lo1)*r;
+  const a=Math.sin(dLa/2)**2+Math.cos(la1*r)*Math.cos(la2*r)*Math.sin(dLo/2)**2;
+  return 2*R_EARTH*Math.asin(Math.sqrt(a));
+}
+function bearing(la1,lo1,la2,lo2){
+  const r=Math.PI/180, y=Math.sin((lo2-lo1)*r)*Math.cos(la2*r);
+  const x=Math.cos(la1*r)*Math.sin(la2*r)-Math.sin(la1*r)*Math.cos(la2*r)*Math.cos((lo2-lo1)*r);
+  const deg=(Math.atan2(y,x)/r+360)%360;
+  return ["N","NE","E","SE","S","SO","O","NO"][Math.round(deg/45)%8];
+}
+const pad = n => String(n).padStart(2,"0");
+function isoTen(d){ // redondea hacia abajo a 10 min, ISO UTC
+  const t=new Date(Math.floor(d.getTime()/600000)*600000);
+  return `${t.getUTCFullYear()}-${pad(t.getUTCMonth()+1)}-${pad(t.getUTCDate())}T${pad(t.getUTCHours())}:${pad(t.getUTCMinutes())}:00Z`;
+}
+const localHM = d => d.toLocaleTimeString("es-AR",{hour:"2-digit",minute:"2-digit"});
+
+/* ====== Estado y ajustes ====== */
+const LS = {
+  get(k,d){ try{ const v=localStorage.getItem("granizo."+k); return v===null?d:JSON.parse(v);}catch(e){return d;} },
+  set(k,v){ try{ localStorage.setItem("granizo."+k, JSON.stringify(v)); }catch(e){} }
+};
+let cfg = Object.assign({radius:20, high:-60, mid:-52, every:5}, LS.get("cfg",{}));
+let point = LS.get("point", null);          // {lat,lon}
+let lastLevel = 0, lastNotify = 0, timer = null, alarmOn = false;
+
+/* ====== Mapa ====== */
+const map = L.map("map",{zoomControl:true, attributionControl:true}).setView(point?[point.lat,point.lon]:[-33.03,-68.88], 9);
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:17, attribution:"© OpenStreetMap | Radar: DCC Mendoza | Satélite: NASA GIBS / NOAA GOES-19"}).addTo(map);
+let marker=null, circle=null, circle2=null, overlay=null, coreMarker=null;
+const legend = L.control({position:"bottomleft"});
+legend.onAdd = () => { const d=L.DomUtil.create("div","legend");
+  d.innerHTML='<b>Radar</b><br><i style="background:#fac431"></i>48 dBZ<br><i style="background:#fffd01"></i>51<br><i style="background:#fe9a58"></i>54 posible granizo<br><i style="background:#fe5f05"></i>57 granizo<br><i style="background:#fd341c"></i>60+<br><b>Satélite</b><br><i style="background:#0f0"></i>-40 °C<br><i style="background:#ff0"></i>-50 °C<br><i style="background:#f00"></i>-60 °C<br><i style="background:#600"></i>-67 °C<br><i style="background:#b3339d"></i>≤ -80 °C'; return d; };
+legend.addTo(map);
+
+function drawPoint(){
+  if (!point) return;
+  const ll=[point.lat,point.lon];
+  if (!marker){ marker=L.circleMarker(ll,{radius:8,color:"#fff",weight:3,fillColor:"#2563eb",fillOpacity:1}).bindTooltip("Tu punto").addTo(map); } else marker.setLatLng(ll);
+  if (!circle){ circle=L.circle(ll,{radius:cfg.radius*1000,color:"#38bdf8",weight:2,fill:false}).addTo(map); }
+  else { circle.setLatLng(ll); circle.setRadius(cfg.radius*1000); }
+  if (!circle2){ circle2=L.circle(ll,{radius:cfg.radius*2000,color:"#38bdf8",weight:1,dashArray:"6 6",fill:false}).addTo(map); }
+  else { circle2.setLatLng(ll); circle2.setRadius(cfg.radius*2000); }
+}
+map.on("contextmenu", e => { setPoint(e.latlng.lat, e.latlng.lng, "manual"); });
+
+/* ====== Satélite ====== */
+const GIBS = "https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi";
+function frameURL(time, bb, w, h){
+  return `${GIBS}?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS=GOES-East_ABI_Band13_Clean_Infrared`+
+    `&STYLES=&CRS=EPSG:4326&BBOX=${bb.s},${bb.w},${bb.n},${bb.e}&WIDTH=${w}&HEIGHT=${h}&FORMAT=image/png&TRANSPARENT=TRUE&TIME=${time}`;
+}
+function loadImage(url){
+  return new Promise((res,rej)=>{ const im=new Image(); im.crossOrigin="anonymous";
+    im.onload=()=>res(im); im.onerror=()=>rej(new Error("No se pudo descargar la imagen satelital")); im.src=url; });
+}
+function pixels(im){
+  const c=document.createElement("canvas"); c.width=im.naturalWidth; c.height=im.naturalHeight;
+  const x=c.getContext("2d"); x.drawImage(im,0,0);
+  return {data:x.getImageData(0,0,c.width,c.height).data, w:c.width, h:c.height, canvas:c};
+}
+function isBlank(px){ // imagen vacía (todavía sin datos para ese horario)
+  const d=px.data; const r0=d[0],g0=d[1],b0=d[2],a0=d[3]; let same=0, n=0;
+  for (let p=0; p<d.length; p+=4*7){ n++; if (d[p]===r0&&d[p+1]===g0&&d[p+2]===b0&&d[p+3]===a0) same++; }
+  return same/n > 0.97;
+}
+async function fetchFrame(time, bb, w, h){
+  const px = pixels(await loadImage(frameURL(time,bb,w,h)));
+  if (isBlank(px)) return null;
+  return px;
+}
+/** Busca la imagen más reciente disponible (GIBS demora ~30–40 min). */
+async function latestFrame(bb, w, h){
+  const now = new Date();
+  for (let k=2; k<=12; k++){
+    const t = isoTen(new Date(now.getTime()-k*600000));
+    try { const px = await fetchFrame(t,bb,w,h); if (px) return {time:t, px}; } catch(e){ if (k===12) throw e; }
+  }
+  throw new Error("No hay imágenes satelitales recientes");
+}
+
+/* ====== Análisis ====== */
+function analyze(T, w, h, bb){
+  const dLat=(bb.n-bb.s)/h, dLon=(bb.e-bb.w)/w;
+  let minIn=Infinity, nearestMid=Infinity, nearestHigh=Infinity, coreLL=null, midLL=null, minAll=Infinity;
+  for (let y=0; y<h; y++){
+    const lat = bb.n-(y+0.5)*dLat;
+    for (let x=0; x<w; x++){
+      const t=T[y*w+x]; if (!(t<=-30)) continue;
+      const lon = bb.w+(x+0.5)*dLon;
+      const d = distKm(point.lat,point.lon,lat,lon);
+      if (d<=cfg.radius && t<minIn) minIn=t;
+      if (t<=cfg.mid && d<nearestMid){ nearestMid=d; midLL=[lat,lon]; }
+      if (t<=cfg.high && d<nearestHigh){ nearestHigh=d; coreLL=[lat,lon]; }
+      if (d<=cfg.radius*3 && t<minAll) minAll=t;
+    }
+  }
+  return {minIn, nearestMid, nearestHigh, coreLL, midLL, minAll};
+}
+function level(a, approaching){
+  const R=cfg.radius;
+  if (a.minIn<=cfg.high) return 3;
+  if (a.minIn<=cfg.mid || (a.nearestHigh<=2*R && approaching)) return 2;
+  if (a.minIn<=-40 || a.nearestMid<=2*R) return 1;
+  return 0;
+}
+const LV = [
+  {name:"SIN RIESGO", txt:"No hay tormentas fuertes cerca de tu punto."},
+  {name:"ATENCIÓN", txt:"Hay nubosidad convectiva en desarrollo cerca."},
+  {name:"RIESGO DE GRANIZO", txt:"Tormenta con potencial de granizo cerca de tu punto."},
+  {name:"⚠️ GRANIZO PROBABLE", txt:"Núcleo de tormenta muy intenso sobre tu zona."}
+];
+// (estos textos son para el satélite; el radar trae los suyos)
+
+async function checkSatellite(){
+  setStatus(null,"Radar sin datos: revisando satélite…","");
+  try{
+    const R=cfg.radius, half=Math.max(1.2, (R*3)/111);      // grados
+    const bb={s:point.lat-half, n:point.lat+half, w:point.lon-half/Math.cos(point.lat*Math.PI/180), e:point.lon+half/Math.cos(point.lat*Math.PI/180)};
+    const size=Math.round(Math.min(360, Math.max(160, half*2/0.022)));
+    const cur = await latestFrame(bb,size,size);
+    const Tc = decode(cur.px.data,size,size);
+    const ac = analyze(Tc,size,size,bb);
+
+    // Tendencia: imagen de 20 min antes
+    let trend="", approaching=false;
+    try{
+      const prevT = isoTen(new Date(new Date(cur.time).getTime()-20*60000));
+      const prev = await fetchFrame(prevT,bb,size,size);
+      if (prev){
+        const ap = analyze(decode(prev.data,size,size),size,size,bb);
+        const dNow = isFinite(ac.nearestMid)?ac.nearestMid:null, dPrev=isFinite(ap.nearestMid)?ap.nearestMid:null;
+        if (dNow!==null && dPrev!==null){
+          const v=(dPrev-dNow)*3;   // km/h (20 min)
+          if (v>5){ approaching=true;
+            trend = dNow>R ? ` Se acerca a ~${Math.round(v)} km/h, llegaría en ~${Math.max(5,Math.round((dNow-R)/v*60))} min.` : " Se está acercando.";
+          } else if (v<-5) trend=" Se está alejando.";
+          else trend=" Estacionaria.";
+        }
+        if (isFinite(ac.minAll)&&isFinite(ap.minAll)&&ac.minAll<ap.minAll-4) trend+=" Los topes se enfrían rápido (tormenta creciendo).";
+      }
+    }catch(e){}
+
+    const lv = level(ac, approaching);
+    let msg = LV[lv].txt;
+    if (isFinite(ac.nearestMid)){
+      const dir = ac.midLL ? " al "+bearing(point.lat,point.lon,ac.midLL[0],ac.midLL[1]) : "";
+      msg += ` Nubes muy frías a ${ac.nearestMid<1?"menos de 1":Math.round(ac.nearestMid)} km${dir}.`;
+    }
+    msg += trend;
+    const imgDate=new Date(cur.time), lag=Math.round((Date.now()-imgDate)/60000);
+    const meta = `Fuente: satélite GOES-19 (el radar DCC no tiene datos recientes) · imagen ${localHM(imgDate)} (hace ${lag} min) · tope más frío en el radio: ${isFinite(ac.minIn)?Math.round(ac.minIn)+" °C":"sin nubes frías"} · próxima revisión ${localHM(new Date(Date.now()+cfg.every*60000))}`;
+    setStatus(lv,msg,meta);
+
+    // Mapa
+    if (overlay) map.removeLayer(overlay);
+    overlay = L.imageOverlay(cur.px.canvas.toDataURL(), [[bb.s,bb.w],[bb.n,bb.e]], {opacity:0.6}).addTo(map);
+    if (coreMarker){ map.removeLayer(coreMarker); coreMarker=null; }
+    if (ac.midLL) coreMarker=L.circleMarker(ac.midLL,{radius:9,color:"#fff",weight:2,fillColor:"#dc2626",fillOpacity:.9}).bindTooltip("Núcleo más intenso").addTo(map);
+    drawPoint();
+
+    alertIfNeeded(lv,msg);
+    LS.set("last",{lv,msg,meta,at:Date.now()});
+  }catch(err){
+    setStatus(null,"No pude revisar el satélite: "+err.message+". Reintento en "+cfg.every+" min.","");
+  }
+}
+
+
+/* ====== Radar DCC (fuente principal) ====== */
+let radarLayer=null;
+const ZCOL = z => z>=60?"#fd341c":z>=57?"#fe5f05":z>=54?"#fe9a58":z>=51?"#fffd01":"#fac431";
+async function check(){
+  if (!point) return;
+  setStatus(null,"Revisando radar…","");
+  let r=null;
+  try{
+    const res = await fetch(`/api/check?lat=${point.lat}&lon=${point.lon}&r=${cfg.radius}`, {cache:"no-store"});
+    r = await res.json();
+    if (!res.ok || r.error) throw new Error(r.error||"radar no disponible");
+  }catch(e){ r=null; }
+  if (!r || r.stale){ if (radarLayer){ map.removeLayer(radarLayer); radarLayer=null; } return checkSatellite(); }
+
+  if (overlay){ map.removeLayer(overlay); overlay=null; }
+  if (radarLayer) map.removeLayer(radarLayer);
+  const rend = L.canvas({padding:0.3});
+  radarLayer = L.layerGroup(r.cells.map(([la,lo,z]) => L.circle([la,lo],{renderer:rend, radius:420, stroke:false, fillColor:ZCOL(z), fillOpacity:.85}))).addTo(map);
+  if (coreMarker){ map.removeLayer(coreMarker); coreMarker=null; }
+  if (r.core && r.level>=1) coreMarker=L.circleMarker(r.core,{radius:9,color:"#fff",weight:2,fillColor:"#dc2626",fillOpacity:.9}).bindTooltip("Núcleo de granizo más cercano").addTo(map);
+  drawPoint();
+
+  const img=new Date(r.imageTime), lag=Math.max(0,Math.round((Date.now()-img)/60000));
+  const meta = `Fuente: radar DCC Mendoza · imagen ${localHM(img)} (hace ${lag} min) · máximo en tu radio: ${r.maxIn?r.maxIn+"+ dBZ":"sin ecos fuertes"} · próxima revisión ${localHM(new Date(Date.now()+cfg.every*60000))}`;
+  setStatus(r.level, r.message, meta);
+  alertIfNeeded(r.level, r.message);
+  LS.set("last",{lv:r.level,msg:r.message,meta,at:Date.now()});
+}
+
+/* ====== Avisos con la app cerrada (Web Push) ====== */
+const b64ToU8 = s => { const p="=".repeat((4-s.length%4)%4); const b=atob((s+p).replace(/-/g,"+").replace(/_/g,"/")); return Uint8Array.from(b,c=>c.charCodeAt(0)); };
+async function syncPush(){
+  try{
+    if (!point || !("serviceWorker" in navigator) || !("PushManager" in window)) return;
+    if (Notification.permission!=="granted") return;
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub){
+      const {publicKey} = await (await fetch("/api/vapid")).json();
+      sub = await reg.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:b64ToU8(publicKey)});
+    }
+    await fetch("/api/subscribe",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({subscription:sub.toJSON(), lat:point.lat, lon:point.lon, radius:cfg.radius})});
+    LS.set("push",true);
+  }catch(e){ console.warn("push",e); }
+}
+
+/* ====== Alertas ====== */
+let audioCtx=null, beepTimer=null;
+function beep(){
+  try{
+    audioCtx = audioCtx || new (window.AudioContext||window.webkitAudioContext)();
+    const o=audioCtx.createOscillator(), g=audioCtx.createGain();
+    o.type="square"; o.frequency.value=880; g.gain.value=0.25;
+    o.connect(g).connect(audioCtx.destination); o.start();
+    o.frequency.setValueAtTime(660,audioCtx.currentTime+0.25);
+    o.stop(audioCtx.currentTime+0.5);
+  }catch(e){}
+}
+function startAlarm(){ if (alarmOn) return; alarmOn=true; beep(); beepTimer=setInterval(beep,1500);
+  document.getElementById("ack").style.display="block"; if (navigator.vibrate) navigator.vibrate([500,250,500,250,800]); }
+function stopAlarm(){ alarmOn=false; clearInterval(beepTimer); document.getElementById("ack").style.display="none"; }
+async function notify(title, body){
+  try{
+    if (!("Notification" in window) || Notification.permission!=="granted") return;
+    const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+    const opt = {body, icon:"icon.svg", badge:"icon.svg", tag:"granizo", renotify:true, requireInteraction:true, vibrate:[500,250,500]};
+    if (reg) reg.showNotification(title,opt); else new Notification(title,opt);
+  }catch(e){}
+}
+function alertIfNeeded(lv,msg){
+  const now=Date.now();
+  const rising = lv>lastLevel;
+  const repeat = lv>=2 && now-lastNotify > 30*60000;
+  if (lv>=2 && (rising||repeat)){ notify(LV[lv].name, msg); lastNotify=now; }
+  if (lv>=3 && rising) startAlarm(); else if (lv>=2 && rising) { beep(); if (navigator.vibrate) navigator.vibrate(400); }
+  if (lv<2) stopAlarm();
+  lastLevel=lv;
+}
+
+/* ====== UI ====== */
+function setStatus(lv,msg,meta){
+  const s=document.getElementById("status");
+  if (lv!==null){ s.className="l"+lv; document.getElementById("lvl").textContent=LV[lv].name; }
+  document.getElementById("msg").textContent=msg;
+  document.getElementById("meta").textContent=meta;
+}
+function setPoint(lat,lon,src){
+  point={lat,lon,src,at:Date.now()}; LS.set("point",point);
+  drawPoint(); map.setView([lat,lon], Math.max(map.getZoom(),9));
+  lastLevel=0; schedule(); check(); syncPush();
+}
+function schedule(){ clearInterval(timer); timer=setInterval(check, cfg.every*60000); }
+
+let wakeLock=null;
+async function keepAwake(){ try{ if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen"); }catch(e){} }
+
+document.getElementById("btnGps").onclick = async () => {
+  // Pedir permisos dentro del gesto del usuario
+  try{ if ("Notification" in window && Notification.permission==="default") await Notification.requestPermission(); }catch(e){}
+  try{ audioCtx = audioCtx || new (window.AudioContext||window.webkitAudioContext)(); audioCtx.resume(); }catch(e){}
+  keepAwake();
+  if (!navigator.geolocation){ setStatus(null,"Este navegador no da GPS. Mantené apretado el mapa para elegir el punto.",""); return; }
+  setStatus(null,"Obteniendo ubicación GPS…","");
+  navigator.geolocation.getCurrentPosition(
+    p => setPoint(p.coords.latitude, p.coords.longitude, "gps"),
+    e => setStatus(null,"No pude leer el GPS ("+e.message+"). Mantené apretado el mapa para elegir el punto a mano.",""),
+    {enableHighAccuracy:true, timeout:20000, maximumAge:60000});
+};
+document.getElementById("btnNow").onclick = () => { if (!point) document.getElementById("btnGps").click(); else check(); };
+document.getElementById("ack").onclick = stopAlarm;
+
+const dlg=document.getElementById("cfg");
+document.getElementById("btnCfg").onclick=()=>{
+  cRadius.value=cfg.radius; cHigh.value=cfg.high; cMid.value=cfg.mid; cEvery.value=cfg.every; dlg.showModal(); };
+document.getElementById("cCancel").onclick=e=>{e.preventDefault(); dlg.close();};
+document.getElementById("cSave").onclick=e=>{ e.preventDefault();
+  cfg={radius:+cRadius.value||20, high:+cHigh.value||-60, mid:+cMid.value||-52, every:Math.max(3,+cEvery.value||5)};
+  LS.set("cfg",cfg); dlg.close(); drawPoint(); schedule(); check(); syncPush(); };
+
+document.addEventListener("visibilitychange",()=>{ if (document.visibilityState==="visible"){ keepAwake(); if (point) check(); }});
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
+
+/* Arranque */
+if (point){ drawPoint(); schedule(); check(); syncPush(); }
+else {
+  setStatus(null,"Tocá «Usar mi GPS» para fijar el punto a vigilar.","");
+}
+</script>
+</body>
+</html>
