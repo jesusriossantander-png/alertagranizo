@@ -7,7 +7,8 @@
 <meta name="description" content="Aviso de granizo cerca de tu ubicación con el radar de Contingencias Climáticas de Mendoza.">
 <title>Alerta Granizo</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
   :root{--bg:#0f172a;--card:#1e293b;--tx:#e2e8f0;--mut:#94a3b8;--ok:#16a34a;--low:#eab308;--mid:#f97316;--high:#dc2626}
@@ -60,7 +61,6 @@
   <button id="btnNow">🔄 Revisar ahora</button>
   <button id="ack">🔕 Silenciar</button>
 </div>
-<div class="row"><button id="btnTest">🔔 Probar aviso</button></div>
 
 <dialog id="cfg">
   <h3 style="margin:0">Ajustes</h3>
@@ -73,6 +73,9 @@
   <label>Revisar cada (minutos)</label>
   <input id="cEvery" type="number" min="3" max="30" step="1">
   <p class="note">El nivel se calcula con el radar de la Dirección de Contingencias Climáticas de Mendoza: 45 dBZ = lluvia fuerte, 54 dBZ = posible granizo, 57 dBZ o más = granizo probable. Si el radar no tiene datos recientes, se usa el satélite GOES-19 (temperatura de topes nubosos; los umbrales de abajo son para el satélite). Con el permiso de notificaciones aceptado, te avisa aunque el celular esté bloqueado. También podés tocar el mapa (pulsación larga) para mover el punto a mano.</p>
+  <label>Avisos con el celular bloqueado</label>
+  <button id="btnTest" type="button" style="width:100%;padding:12px;border-radius:10px;border:0;font-weight:600;cursor:pointer;background:#334155;color:#e2e8f0">🔔 Probar aviso</button>
+  <div id="testOut" class="note" style="white-space:pre-line"></div>
   <menu>
     <button id="cCancel" style="background:#334155;color:#e2e8f0">Cancelar</button>
     <button id="cSave" style="background:#2563eb;color:#fff">Guardar</button>
@@ -379,7 +382,7 @@ async function notify(title, body){
   try{
     if (!("Notification" in window) || Notification.permission!=="granted") return;
     const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
-    const opt = {body, icon:"icon.svg", badge:"icon.svg", tag:"granizo", renotify:true, requireInteraction:true, vibrate:[500,250,500]};
+    const opt = {body, icon:"/icon-192.png", badge:"/badge-96.png", tag:"granizo", renotify:true, requireInteraction:true, vibrate:[500,250,500]};
     if (reg) reg.showNotification(title,opt); else new Notification(title,opt);
   }catch(e){}
 }
@@ -425,16 +428,37 @@ document.getElementById("btnGps").onclick = async () => {
 document.getElementById("btnNow").onclick = () => { if (!point) document.getElementById("btnGps").click(); else check(); };
 document.getElementById("ack").onclick = stopAlarm;
 document.getElementById("btnTest").onclick = async () => {
-  const b = document.getElementById("btnTest"); b.disabled = true; b.textContent = "Enviando…";
+  const b=document.getElementById("btnTest"), out=document.getElementById("testOut");
+  const lines=[]; const say=t=>{ lines.push(t); out.textContent=lines.join("\n"); };
+  b.disabled=true; out.textContent="";
+  const isBrave = !!(navigator.brave && navigator.brave.isBrave);
   try{
-    if ("Notification" in window && Notification.permission!=="granted") await Notification.requestPermission();
-    await syncPush();
-    const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription();
-    if (!sub) throw new Error("Primero tocá «Usar mi GPS» y aceptá las notificaciones.");
+    if (!("serviceWorker" in navigator) || !("PushManager" in window)) throw new Error("Este navegador no admite avisos push.");
+    if (!point) throw new Error("Primero cerrá esto y tocá «Usar mi GPS».");
+    let perm = Notification.permission;
+    if (perm==="default") perm = await Notification.requestPermission();
+    if (perm!=="granted") throw new Error("Las notificaciones están bloqueadas: habilitalas en los ajustes del sitio (candado junto a la dirección).");
+    say("✔ Permiso de notificaciones");
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub){
+      const {publicKey} = await (await fetch("/api/vapid")).json();
+      try{ sub = await reg.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:b64ToU8(publicKey)}); }
+      catch(e){ throw new Error(isBrave
+        ? "Brave no pudo registrar los avisos. Abrí brave://settings/privacy, activá «Usar los servicios de Google para la mensajería push», reiniciá Brave y probá de nuevo."
+        : "No se pudo registrar el celular para avisos ("+e.message+")."); }
+    }
+    say("✔ Celular registrado para avisos");
+    const s = await fetch("/api/subscribe",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({subscription:sub.toJSON(), lat:point.lat, lon:point.lon, radius:cfg.radius})});
+    if (!s.ok) throw new Error("El servidor no guardó la suscripción.");
+    say("✔ Punto guardado en el servidor");
     const r = await (await fetch("/api/test",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({endpoint:sub.endpoint})})).json();
-    b.textContent = r.ok ? "✅ Enviado: bloqueá el celular y esperá" : "⚠️ " + (r.error || "No se pudo enviar");
-  }catch(e){ b.textContent = "⚠️ " + e.message; }
-  setTimeout(()=>{ b.disabled=false; b.textContent="🔔 Probar aviso"; }, 8000);
+    if (!r.ok) throw new Error(r.error || ("El servicio de avisos respondió "+r.status));
+    say("✔ Aviso enviado. Bloqueá el celular: debería llegar en segundos.");
+    say("Si no llega: Ajustes de Android → Apps → "+(isBrave?"Brave":"tu navegador")+" → Batería → Sin restricciones, y que sus notificaciones estén activadas.");
+  }catch(e){ say("✖ "+e.message); }
+  setTimeout(()=>{ b.disabled=false; }, 3000);
 };
 
 const dlg=document.getElementById("cfg");

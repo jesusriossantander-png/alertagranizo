@@ -1,6 +1,6 @@
 // Service worker: app instalable + avisos con la app cerrada o el celular bloqueado.
-const CACHE = "granizo-v2";
-const SHELL = ["./", "index.html", "manifest.webmanifest", "icon.svg"];
+const CACHE = "granizo-v3";
+const SHELL = ["./", "index.html", "manifest.webmanifest", "icon-192.png", "badge-96.png"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -27,7 +27,7 @@ self.addEventListener("push", e => {
     } catch (err) {}
     const strong = n.level >= 3;
     await self.registration.showNotification(n.title, {
-      body: n.body, icon: "icon.svg", badge: "icon.svg", tag: "granizo", renotify: true,
+      body: n.body, icon: "/icon-192.png", badge: "/badge-96.png", tag: n.test ? "granizo-test-" + Date.now() : "granizo", renotify: true,
       requireInteraction: strong, vibrate: strong ? [800, 300, 800, 300, 1200] : [500, 250, 500],
       data: { level: n.level },
     });
