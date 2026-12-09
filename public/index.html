@@ -11,76 +11,129 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
-  :root{--bg:#0f172a;--card:#1e293b;--tx:#e2e8f0;--mut:#94a3b8;--ok:#16a34a;--low:#eab308;--mid:#f97316;--high:#dc2626}
-  *{box-sizing:border-box}
-  html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-  body{display:flex;flex-direction:column}
-  header{padding:10px 14px calc(10px);display:flex;align-items:center;gap:10px}
-  header h1{font-size:17px;margin:0;flex:1}
-  header button{background:none;border:0;color:var(--tx);font-size:22px;cursor:pointer}
-  #status{margin:0 12px;border-radius:14px;padding:14px 16px;background:var(--card);transition:background .3s}
-  #status .lvl{font-size:24px;font-weight:800;letter-spacing:.5px}
-  #status .msg{font-size:15px;margin-top:4px;line-height:1.35}
-  #status .meta{font-size:12px;color:rgba(255,255,255,.75);margin-top:8px}
-  #status.l0{background:var(--ok)} #status.l1{background:var(--low);color:#111}
-  #status.l1 .meta{color:rgba(0,0,0,.65)} #status.l2{background:var(--mid)} #status.l3{background:var(--high);animation:pulse 1s infinite alternate}
-  @keyframes pulse{to{filter:brightness(1.25)}}
-  #map{flex:1;margin:10px 12px;border-radius:14px;min-height:240px}
-  .row{display:flex;gap:8px;margin:0 12px 12px}
-  .row button{flex:1;padding:13px 8px;border-radius:12px;border:0;font-size:15px;font-weight:600;cursor:pointer;background:var(--card);color:var(--tx)}
-  .row button.pri{background:#2563eb}
-  #ack{display:none;background:#fff;color:#b91c1c}
-  dialog{background:var(--card);color:var(--tx);border:0;border-radius:16px;width:min(420px,92vw);padding:18px}
-  dialog::backdrop{background:rgba(0,0,0,.6)}
-  dialog label{display:block;font-size:14px;margin:12px 0 4px;color:var(--mut)}
-  dialog input{width:100%;padding:10px;border-radius:10px;border:1px solid #334155;background:#0f172a;color:var(--tx);font-size:15px}
-  dialog .two{display:flex;gap:8px} dialog .two>div{flex:1}
-  dialog menu{display:flex;gap:8px;padding:0;margin:18px 0 0}
-  dialog menu button{flex:1;padding:12px;border-radius:10px;border:0;font-weight:600;cursor:pointer}
-  .note{font-size:12px;color:var(--mut);line-height:1.4;margin-top:10px}
-  .viewbtn{background:#fff;color:#0f172a;border:0;border-radius:10px;padding:9px 12px;font-weight:700;font-size:14px;box-shadow:0 1px 5px rgba(0,0,0,.35);cursor:pointer}
+  :root{--bg:#0b1220;--card:#162033;--line:#26334a;--tx:#e8eef7;--mut:#93a3b8;--pri:#3b82f6;
+        --c0:#15803d;--c0b:#22c55e;--c1:#b45309;--c1b:#f59e0b;--c2:#c2410c;--c2b:#fb923c;--c3:#b91c1c;--c3b:#ef4444}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  body{display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+  button{font:inherit;color:inherit}
+  header{padding:10px 14px 8px;display:flex;align-items:center;gap:10px}
+  header img{width:28px;height:28px;border-radius:7px}
+  header h1{font-size:17px;margin:0;flex:1;font-weight:700;letter-spacing:.2px}
+  .ibtn{width:40px;height:40px;border-radius:12px;border:1px solid var(--line);background:var(--card);font-size:18px;cursor:pointer;display:grid;place-items:center}
+  #status{margin:0 12px;border-radius:18px;padding:14px;background:linear-gradient(135deg,var(--a),var(--b));box-shadow:0 6px 22px -10px var(--b);transition:background .4s;--a:#1f2b40;--b:#2a3a55}
+  #status.l0{--a:var(--c0);--b:#16a34a} #status.l1{--a:var(--c1);--b:#d97706} #status.l2{--a:var(--c2);--b:#ea580c}
+  #status.l3{--a:var(--c3);--b:#dc2626;animation:pulse 1.1s infinite alternate}
+  @keyframes pulse{to{filter:brightness(1.22)}}
+  .st-top{display:flex;gap:12px;align-items:center}
+  .st-ico{flex:none;width:52px;height:52px;border-radius:16px;background:rgba(255,255,255,.18);display:grid;place-items:center;font-size:28px}
+  .lvl{font-size:21px;font-weight:800;letter-spacing:.3px;line-height:1.1}
+  .msg{font-size:14.5px;line-height:1.35;margin-top:3px;color:rgba(255,255,255,.95)}
+  #probRow{margin-top:12px;display:grid;grid-template-columns:1fr auto;gap:4px 8px;align-items:center;font-size:13px}
+  #probRow b{font-size:14px}
+  .meter{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+  .meter i{height:7px;border-radius:4px;background:rgba(255,255,255,.25)} .meter i.on{background:#fff}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+  .chips span{background:rgba(0,0,0,.22);border-radius:999px;padding:5px 10px;font-size:12.5px;white-space:nowrap}
+  .chips span.hot{background:#fff;color:#7f1d1d;font-weight:700}
+  .meta{font-size:11.5px;color:rgba(255,255,255,.78);margin-top:9px}
+  .cta{margin-top:12px;width:100%;padding:13px;border-radius:13px;border:0;background:#fff;color:#0b1220;font-weight:700;font-size:15px;cursor:pointer}
+  #ack{display:none;margin-top:10px;width:100%;padding:12px;border-radius:13px;border:0;background:#fff;color:#b91c1c;font-weight:800;cursor:pointer}
+  #mapwrap{position:relative;flex:1;margin:10px 12px 12px;min-height:260px;border-radius:18px;overflow:hidden;border:1px solid var(--line)}
+  #map{position:absolute;inset:0;background:#dfe6ee}
+  .fabs{position:absolute;right:10px;bottom:26px;z-index:800;display:flex;flex-direction:column;gap:10px}
+  .fab{width:52px;height:52px;border-radius:50%;border:0;background:#fff;color:#0b1220;font-size:22px;box-shadow:0 3px 10px rgba(0,0,0,.35);cursor:pointer;display:grid;place-items:center}
+  .fab.pri{background:var(--pri);color:#fff}
+  .spin{animation:spin .9s linear infinite} @keyframes spin{to{transform:rotate(360deg)}}
+  .viewbtn{background:#fff;color:#0b1220;border:0;border-radius:999px;padding:9px 14px;font-weight:700;font-size:13.5px;box-shadow:0 2px 8px rgba(0,0,0,.3);cursor:pointer}
   .leaflet-image-layer.radar{image-rendering:pixelated}
-  .legend{background:rgba(15,23,42,.85);color:#e2e8f0;padding:6px 8px;border-radius:8px;font-size:11px;line-height:1.5}
-  .legend i{display:inline-block;width:12px;height:10px;margin-right:4px;vertical-align:middle}
+  .leaflet-bar a{width:36px!important;height:36px!important;line-height:36px!important}
+  .leaflet-control-attribution{font-size:10px!important;background:rgba(255,255,255,.75)!important}
+  .legend{background:rgba(11,18,32,.88);color:#e8eef7;padding:7px 10px;border-radius:12px;font-size:11.5px;line-height:1.55;box-shadow:0 2px 8px rgba(0,0,0,.3)}
+  .legend i{display:inline-block;width:12px;height:10px;margin-right:5px;vertical-align:middle;border-radius:2px}
+  .legend small{color:var(--mut)}
+  dialog{background:var(--card);color:var(--tx);border:1px solid var(--line);border-radius:20px;width:min(440px,94vw);max-height:88vh;padding:18px;overflow:auto}
+  dialog::backdrop{background:rgba(3,7,18,.7)}
+  dialog h3{margin:0 0 4px;font-size:19px}
+  dialog label{display:block;font-size:13.5px;margin:16px 0 6px;color:var(--mut)}
+  dialog input{width:100%;padding:11px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--tx);font-size:16px}
+  .seg{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+  .seg button{padding:11px 0;border-radius:12px;border:1px solid var(--line);background:var(--bg);font-weight:700;cursor:pointer}
+  .seg button.on{background:var(--pri);border-color:var(--pri)}
+  .two{display:flex;gap:8px} .two>div{flex:1}
+  details{margin-top:14px;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+  summary{cursor:pointer;font-weight:600;font-size:14px}
+  .wide{width:100%;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);font-weight:700;cursor:pointer}
+  dialog menu{display:flex;gap:8px;padding:0;margin:18px 0 0}
+  dialog menu button{flex:1;padding:13px;border-radius:12px;border:0;font-weight:700;cursor:pointer}
+  .note{font-size:12.5px;color:var(--mut);line-height:1.45;margin:8px 0 0}
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
 <header>
-  <h1>⛈️ Alerta Granizo</h1>
-  <button id="btnCfg" aria-label="Ajustes">⚙️</button>
+  <img src="icon-192.png" alt="">
+  <h1>Alerta Granizo</h1>
+  <button class="ibtn" id="btnCfg" aria-label="Ajustes">⚙️</button>
 </header>
 
-<section id="status" class="l0">
-  <div class="lvl" id="lvl">Iniciando…</div>
-  <div class="msg" id="msg">Tocá «Usar mi GPS» para fijar el punto a vigilar.</div>
+<section id="status">
+  <div class="st-top">
+    <div class="st-ico" id="ico">📡</div>
+    <div>
+      <div class="lvl" id="lvl">Iniciando…</div>
+      <div class="msg" id="msg">Tocá «Usar mi GPS» para elegir el punto a vigilar.</div>
+    </div>
+  </div>
+  <div id="probRow" hidden>
+    <span>Probabilidad de granizo en tu radio</span><b id="probLbl"></b>
+    <div class="meter" id="meter"><i></i><i></i><i></i><i></i></div>
+  </div>
+  <div class="chips" id="chips"></div>
   <div class="meta" id="meta"></div>
+  <button class="cta" id="btnGpsBig">📍 Usar mi GPS</button>
+  <button id="ack">🔕 Silenciar alarma</button>
 </section>
 
-<div id="map"></div>
-
-<div class="row">
-  <button class="pri" id="btnGps">📍 Usar mi GPS</button>
-  <button id="btnNow">🔄 Revisar ahora</button>
-  <button id="ack">🔕 Silenciar</button>
+<div id="mapwrap">
+  <div id="map"></div>
+  <div class="fabs">
+    <button class="fab" id="btnNow" aria-label="Revisar ahora">🔄</button>
+    <button class="fab pri" id="btnGps" aria-label="Usar mi GPS">📍</button>
+  </div>
 </div>
 
 <dialog id="cfg">
-  <h3 style="margin:0">Ajustes</h3>
-  <label>Radio de vigilancia (km)</label>
-  <input id="cRadius" type="number" min="5" max="100" step="5">
-  <div class="two">
-    <div><label>Satélite: umbral alto (°C)</label><input id="cHigh" type="number" step="1"></div>
-    <div><label>Satélite: umbral medio (°C)</label><input id="cMid" type="number" step="1"></div>
-  </div>
-  <label>Revisar cada (minutos)</label>
-  <input id="cEvery" type="number" min="3" max="30" step="1">
-  <p class="note">El nivel se calcula con el radar de la Dirección de Contingencias Climáticas de Mendoza: 45 dBZ = lluvia fuerte, 54 dBZ = posible granizo, 57 dBZ o más = granizo probable. Si el radar no tiene datos recientes, se usa el satélite GOES-19 (temperatura de topes nubosos; los dos umbrales de arriba son para el satélite). Con el permiso de notificaciones aceptado, te avisa aunque el celular esté bloqueado. También podés tocar el mapa (pulsación larga) para mover el punto a mano.</p>
+  <h3>Ajustes</h3>
+  <label>Radio de vigilancia</label>
+  <div class="seg" id="segR"><button type="button" data-r="5">5 km</button><button type="button" data-r="10">10 km</button><button type="button" data-r="20">20 km</button><button type="button" data-r="30">30 km</button></div>
+  <input id="cRadius" type="number" min="5" max="100" step="1" style="margin-top:8px" aria-label="Radio en km">
+  <p class="note">Te avisa si hay granizo dentro del radio, o si un núcleo fuerte viene hacia vos y está a menos del doble.</p>
+
   <label>Avisos con el celular bloqueado</label>
-  <button id="btnTest" type="button" style="width:100%;padding:12px;border-radius:10px;border:0;font-weight:600;cursor:pointer;background:#334155;color:#e2e8f0">🔔 Probar aviso</button>
+  <button id="btnTest" type="button" class="wide">🔔 Probar aviso</button>
   <div id="testOut" class="note" style="white-space:pre-line"></div>
+
+  <details>
+    <summary>Cómo se calcula</summary>
+    <p class="note"><b>Radar DCC Mendoza:</b> 45 dBZ = lluvia fuerte · 54 = granizo posible · 57 o más = granizo probable.</p>
+    <p class="note"><b>Aire frío (0 °C):</b> si la altura donde el aire llega a 0 °C está baja (menos de 3.600 m), el granizo se derrite menos y el umbral baja 3 dBZ; si está alta (más de 4.400 m), sube 3.</p>
+    <p class="note"><b>Persistencia:</b> un eco fuerte chico y nuevo se confirma recién con la imagen siguiente, para evitar falsas alarmas.</p>
+    <p class="note"><b>Rayos (GOES-19):</b> si los rayos de la tormenta aumentan de golpe, sube un nivel: suele anticipar granizo.</p>
+  </details>
+  <details>
+    <summary>Avanzado</summary>
+    <label>Revisar cada (minutos)</label>
+    <input id="cEvery" type="number" min="3" max="30" step="1">
+    <p class="note">Solo si el radar no tiene datos y se usa el satélite (temperatura de las nubes):</p>
+    <div class="two">
+      <div><label>Granizo probable (°C)</label><input id="cHigh" type="number" step="1"></div>
+      <div><label>Riesgo (°C)</label><input id="cMid" type="number" step="1"></div>
+    </div>
+  </details>
   <menu>
-    <button id="cCancel" style="background:#334155;color:#e2e8f0">Cancelar</button>
-    <button id="cSave" style="background:#2563eb;color:#fff">Guardar</button>
+    <button id="cCancel" style="background:#26334a;color:#e8eef7">Cancelar</button>
+    <button id="cSave" style="background:#3b82f6;color:#fff">Guardar</button>
   </menu>
 </dialog>
 
@@ -176,8 +229,8 @@ let point = LS.get("point", null);          // {lat,lon}
 let lastLevel = 0, lastNotify = 0, timer = null, alarmOn = false;
 
 /* ====== Mapa ====== */
-const map = L.map("map",{zoomControl:true, attributionControl:true}).setView(point?[point.lat,point.lon]:[-33.03,-68.88], 9);
-L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:17, attribution:"© OpenStreetMap | Radar: DCC Mendoza | Satélite: NASA GIBS / NOAA GOES-19"}).addTo(map);
+const map = L.map("map",{zoomControl:true, attributionControl:true, zoomSnap:.5}).setView(point?[point.lat,point.lon]:[-33.03,-68.88], 9);
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:17, attribution:"© OpenStreetMap · Radar DCC Mendoza · NASA/NOAA"}).addTo(map);
 let marker=null, circle=null, circle2=null, overlay=null, coreMarker=null;
 const legend = L.control({position:"topleft"});
 legend.onAdd = () => { const d=L.DomUtil.create("div","legend");
@@ -328,8 +381,9 @@ async function checkSatellite(){
     }
     msg += trend;
     const imgDate=new Date(cur.time), lag=Math.round((Date.now()-imgDate)/60000);
-    const meta = `Fuente: satélite GOES-19 (el radar DCC no tiene datos recientes) · imagen ${localHM(imgDate)} (hace ${lag} min) · tope más frío en el radio: ${isFinite(ac.minIn)?Math.round(ac.minIn)+" °C":"sin nubes frías"} · próxima revisión ${localHM(new Date(Date.now()+cfg.every*60000))}`;
-    setStatus(lv,msg,meta);
+    const meta = `Imagen ${localHM(imgDate)} (hace ${lag} min) · tope más frío en el radio: ${isFinite(ac.minIn)?Math.round(ac.minIn)+" °C":"sin nubes frías"} · próxima revisión ${localHM(new Date(Date.now()+cfg.every*60000))}`;
+    setStatus(lv,msg,meta); setProb(null);
+    setChips([["🛰️ Satélite GOES-19 (radar sin datos)"],[isFinite(ac.minIn)?`☁️ Topes a ${Math.round(ac.minIn)} °C`:"☁️ Sin nubes frías"]]);
 
     // Mapa
     if (overlay) map.removeLayer(overlay);
@@ -370,12 +424,12 @@ function drawHail(list){
   hailLayer=L.layerGroup([...fills, outline]).addTo(map);
 }
 const ZCOL = z => z>=60?"#fd341c":z>=57?"#fe5f05":z>=54?"#fe9a58":z>=51?"#fffd01":"#fac431";
-async function check(){
+async function check(){ $("btnNow").classList.add("spin"); try{ await checkInner(); } finally{ $("btnNow").classList.remove("spin"); } }
+async function checkInner(){
   if (!point){   // sin punto: igual mostrar el radar y las zonas con granizo
     try{ const c=map.getCenter(); const r=await (await fetch(`/api/check?lat=${c.lat}&lon=${c.lng}&r=20`,{cache:"no-store"})).json(); if (!r.error) drawHail(r.hail); }catch(e){}
     loadFull(); return;
   }
-  setStatus(null,"Revisando radar…","");
   let r=null;
   try{
     const res = await fetch(`/api/check?lat=${point.lat}&lon=${point.lon}&r=${cfg.radius}`, {cache:"no-store"});
@@ -395,7 +449,16 @@ async function check(){
   drawPoint();
 
   const img=new Date(r.imageTime), lag=Math.max(0,Math.round((Date.now()-img)/60000));
-  const meta = `Fuente: radar DCC Mendoza · imagen ${localHM(img)} (hace ${lag} min) · máximo en tu radio: ${r.maxIn?r.maxIn+"+ dBZ":"sin ecos fuertes"} · próxima revisión ${localHM(new Date(Date.now()+cfg.every*60000))}`;
+  const ch=[];
+  if (r.nearest!=null) ch.push([`📍 Núcleo a ${r.nearest<1?"<1":Math.round(r.nearest)} km ${r.dir}`]);
+  if (r.trend==="se acerca") ch.push([`➡️ Se acerca${r.eta?` · ~${r.eta} min`:""}`, true]);
+  else if (r.trend==="se aleja") ch.push(["↗️ Se aleja"]);
+  ch.push([`📡 ${r.maxIn?r.maxIn+" dBZ en tu radio":"Sin ecos fuertes"}`]);
+  if (r.fl!=null) ch.push([`❄️ 0 °C a ${Math.round(r.fl/100)*100} m${r.shift<0?" · aire frío bajo":r.shift>0?" · aire frío alto":""}`]);
+  if (r.lightning) ch.push([`⚡ ${r.lightning.recent} rayos / 6 min${r.lightning.jump?" · en aumento":""}`, r.lightning.jump]);
+  if (r.unconfirmed) ch.push(["⏳ Eco nuevo por confirmar"]);
+  setChips(ch); setProb(r.prob, r.probName);
+  const meta = `Radar DCC Mendoza · imagen ${localHM(img)} (hace ${lag} min) · próxima revisión ${localHM(new Date(Date.now()+cfg.every*60000))}`;
   setStatus(r.level, r.message, meta);
   alertIfNeeded(r.level, r.message);
   LS.set("last",{lv:r.level,msg:r.message,meta,at:Date.now()});
@@ -453,15 +516,20 @@ function alertIfNeeded(lv,msg){
 }
 
 /* ====== UI ====== */
+const ICO=["✅","👀","⚠️","🧊"];
+const $=id=>document.getElementById(id);
 function setStatus(lv,msg,meta){
-  const s=document.getElementById("status");
-  if (lv!==null){ s.className="l"+lv; document.getElementById("lvl").textContent=LV[lv].name; }
-  document.getElementById("msg").textContent=msg;
-  document.getElementById("meta").textContent=meta;
+  if (lv!==null){ $("status").className="l"+lv; $("lvl").textContent=LV[lv].name.replace("⚠️ ",""); $("ico").textContent=ICO[lv]; }
+  $("msg").textContent=msg; $("meta").textContent=meta;
 }
+function setChips(list){ const c=$("chips"); c.textContent="";
+  for (const [txt,hot] of list){ const s=document.createElement("span"); s.textContent=txt; if (hot) s.className="hot"; c.appendChild(s); } }
+function setProb(idx,name){ $("probRow").hidden = idx==null; if (idx==null) return;
+  $("probLbl").textContent=name; [...$("meter").children].forEach((e,i)=>e.classList.toggle("on", i<idx)); }
+function refreshCta(){ $("btnGpsBig").hidden=!!point; }
 function setPoint(lat,lon,src){
   point={lat,lon,src,at:Date.now()}; LS.set("point",point);
-  drawPoint(); map.setView([lat,lon], Math.max(map.getZoom(),9));
+  drawPoint(); map.setView([lat,lon], Math.max(map.getZoom(),9)); refreshCta();
   lastLevel=0; schedule(); check(); syncPush();
 }
 function schedule(){ clearInterval(timer); timer=setInterval(check, cfg.every*60000); }
@@ -519,10 +587,14 @@ document.getElementById("btnTest").onclick = async () => {
 
 const dlg=document.getElementById("cfg");
 document.getElementById("btnCfg").onclick=()=>{
-  cRadius.value=cfg.radius; cHigh.value=cfg.high; cMid.value=cfg.mid; cEvery.value=cfg.every; dlg.showModal(); };
+  cRadius.value=cfg.radius; cHigh.value=cfg.high; cMid.value=cfg.mid; cEvery.value=cfg.every; segSync(); $("testOut").textContent=""; dlg.showModal(); };
+const segSync=()=>{ for (const b of $("segR").children) b.classList.toggle("on", +b.dataset.r===+cRadius.value); };
+$("segR").onclick=e=>{ const r=e.target.dataset.r; if (r){ cRadius.value=r; segSync(); } };
+cRadius.oninput=segSync;
+$("btnGpsBig").onclick=()=>$("btnGps").click();
 document.getElementById("cCancel").onclick=e=>{e.preventDefault(); dlg.close();};
 document.getElementById("cSave").onclick=e=>{ e.preventDefault();
-  cfg={radius:+cRadius.value||20, high:+cHigh.value||-60, mid:+cMid.value||-52, every:Math.max(3,+cEvery.value||5)};
+  cfg={radius:Math.min(100,Math.max(5,+cRadius.value||20)), high:+cHigh.value||-60, mid:+cMid.value||-52, every:Math.max(3,+cEvery.value||5)};
   LS.set("cfg",cfg); dlg.close(); drawPoint(); schedule(); check(); syncPush(); };
 
 document.addEventListener("visibilitychange",()=>{ if (document.visibilityState==="visible"){ keepAwake(); if (point) check(); }});
@@ -532,7 +604,8 @@ updateView(); loadFull();
 
 /* Arranque */
 if (point){ drawPoint(); schedule(); check(); syncPush(); }
-else { setStatus(null,"Tocá «Usar mi GPS» para fijar el punto a vigilar.",""); schedule(); check(); }
+else { setStatus(null,"Tocá «Usar mi GPS» para elegir el punto a vigilar.",""); schedule(); check(); }
+refreshCta(); map.attributionControl.setPrefix(false); setTimeout(()=>map.invalidateSize(),300);
 </script>
 </body>
 </html>

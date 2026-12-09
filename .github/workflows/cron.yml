@@ -1,13 +1,29 @@
 name: Revisar radar
-# Dispara la revisión del radar y el envío de avisos cada 5 minutos.
+# Cada 5 minutos: baja los rayos GLM (GOES-19) y dispara la revisión del radar y el envío de avisos.
 # (GitHub puede demorar algunos minutos las ejecuciones programadas.)
 on:
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: cron
+  cancel-in-progress: false
 jobs:
   cron:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 4
     steps:
-      - run: curl -fsS --max-time 60 "https://alertagranizo.pages.dev/api/cron" || true
+      - uses: actions/checkout@v4
+      - name: Rayos GLM
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pip install --quiet netCDF4 numpy
+          python3 tools/glm.py > glm.json
+          gh release view data >/dev/null 2>&1 || gh release create data --title "Datos de rayos (automático)" --notes "Rayos GLM GOES-19 de los últimos 20 minutos sobre Mendoza. Se actualiza solo."
+          gh release upload data glm.json --clobber
+      - name: Revisar radar y avisar
+        run: curl -fsS --max-time 60 "https://alertagranizo.pages.dev/api/cron" || true

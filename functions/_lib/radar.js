@@ -82,45 +82,93 @@ export function bearing(la1, lo1, la2, lo2) {
   return ["N", "NE", "E", "SE", "S", "SO", "O", "NO"][Math.round(((Math.atan2(y, x) / r + 360) % 360) / 45) % 8];
 }
 
-/** Evalúa el riesgo de granizo para un punto. prevDist: distancia del núcleo en la revisión anterior. */
-export function assess(cells, lat, lon, radius, prevDist = null, minutes = 5) {
-  let maxIn = 0, near54 = Infinity, near57 = Infinity, at = null;
-  for (const [la, lo, z] of cells) {
-    const d = distKm(lat, lon, la, lo);
-    if (d <= radius && z > maxIn) maxIn = z;
-    if (z >= 54 && d < near54) { near54 = d; at = [la, lo]; }
-    if (z >= 57 && d < near57) near57 = d;
-  }
-  // Tendencia del núcleo más cercano
-  let speed = null, eta = null, trend = "";
-  if (prevDist != null && isFinite(near54) && isFinite(prevDist) && minutes > 0) {
-    speed = (prevDist - near54) * 60 / minutes;      // km/h (+ = se acerca)
-    if (speed > 5) {
-      trend = near54 > radius ? "se acerca" : "sobre tu zona";
-      if (near54 > radius) eta = Math.max(1, Math.round((near54 - radius) / speed * 60));
-    } else if (speed < -5) trend = "se aleja"; else trend = "estacionaria";
-  }
-  const approaching = speed != null && speed > 5;
-  let level = 0;
-  if (maxIn >= 57) level = 3;
-  else if (maxIn >= 54 || (near57 <= 2 * radius && approaching)) level = 2;
-  else if (maxIn >= 45 || near54 <= 2 * radius) level = 1;
-  return {
-    level, maxIn,
-    nearest: isFinite(near54) ? +near54.toFixed(1) : null,
-    dir: at ? bearing(lat, lon, at[0], at[1]) : null,
-    core: at, speed: speed == null ? null : Math.round(speed), eta, trend,
-  };
-}
-
 export const LEVELS = [
   { name: "SIN RIESGO", txt: "No hay tormentas fuertes cerca de tu punto." },
   { name: "ATENCIÓN", txt: "Hay tormentas con lluvia fuerte cerca." },
   { name: "RIESGO DE GRANIZO", txt: "Tormenta con posible granizo cerca de tu punto." },
   { name: "GRANIZO PROBABLE", txt: "Núcleo con granizo probable sobre tu zona." },
 ];
+export const PROB = ["Nula", "Baja", "Media", "Alta", "Muy alta"];
 
-export function message(a, radius) {
+/** Umbrales de granizo ajustados por la altura de la isoterma de 0 °C (m s.n.m.).
+ *  Aire frío bajo → el granizo se derrite menos → alcanza con menos reflectividad. */
+export function thresholds(fl) {
+  let shift = 0;
+  if (fl != null) { if (fl < 3600) shift = -3; else if (fl > 4400) shift = 3; }
+  return { hail: 54 + shift, prob: 57 + shift, shift };
+}
+
+/** Persistencia: un núcleo cuenta si es grande (≥ 6 px) o si ya estaba en la imagen anterior (±8 km). */
+function confirmer(radar, T) {
+  const prev = radar.prev && radar.imageTime - radar.prev.imageTime <= 20 * 60000 ? radar.prev.cells : null;
+  if (!prev) return () => true;
+  const B = 11, key = (x, y) => ((x / B) | 0) + "," + ((y / B) | 0);
+  const seen = new Set(), size = new Map();
+  for (const c of prev) if (c[2] >= T.hail - 3) seen.add(key(c[3], c[4]));
+  for (const c of radar.cells) if (c[2] >= T.hail) { const k = key(c[3], c[4]); size.set(k, (size.get(k) || 0) + 1); }
+  return (c) => {
+    const bx = (c[3] / B) | 0, by = (c[4] / B) | 0; let n = 0, was = false;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const k = (bx + dx) + "," + (by + dy); n += size.get(k) || 0; if (seen.has(k)) was = true;
+    }
+    return n >= 6 || was;
+  };
+}
+
+/** Evalúa el riesgo de granizo para un punto.
+ *  radar: { imageTime, cells, prev? } · ctx: { fl (m), glm: { t, flashes:[[lat,lon,edadMin]] } } */
+export function assess(radar, lat, lon, radius, ctx = {}) {
+  const T = thresholds(ctx.fl), ok = confirmer(radar, T);
+  let maxIn = 0, maxConf = 0, near = Infinity, nearProb = Infinity, at = null, unconfirmed = false;
+  for (const c of radar.cells) {
+    const z = c[2], d = distKm(lat, lon, c[0], c[1]), hail = z >= T.hail, conf = !hail || ok(c);
+    if (d <= radius) { if (z > maxIn) maxIn = z; if (conf && z > maxConf) maxConf = z; if (hail && !conf) unconfirmed = true; }
+    if (hail && conf && d < near) { near = d; at = [c[0], c[1]]; }
+    if (z >= T.prob && conf && d < nearProb) nearProb = d;
+  }
+  // Tendencia respecto de la imagen anterior
+  let speed = null, eta = null, trend = "";
+  const prev = radar.prev, minutes = prev ? (radar.imageTime - prev.imageTime) / 60000 : 0;
+  if (prev && isFinite(near) && minutes >= 2 && minutes <= 20) {
+    let pd = Infinity;
+    for (const c of prev.cells) if (c[2] >= T.hail) { const d = distKm(lat, lon, c[0], c[1]); if (d < pd) pd = d; }
+    if (isFinite(pd)) {
+      const v = (pd - near) * 60 / minutes;            // km/h (+ = se acerca)
+      if (Math.abs(v) <= 120) {                         // más que eso no es movimiento real
+        speed = Math.round(v);
+        if (v > 5) { trend = near > radius ? "se acerca" : "sobre tu zona"; if (near > radius) eta = Math.max(1, Math.round((near - radius) / v * 60)); }
+        else if (v < -5) trend = "se aleja"; else trend = "estacionaria";
+      }
+    }
+  }
+  // Rayos (GLM GOES-19): actividad reciente contra la de los minutos anteriores
+  let lightning = null;
+  const g = ctx.glm;
+  if (g && Date.now() - g.t <= 15 * 60000) {
+    const ref = maxIn >= 45 || !at ? [lat, lon] : at, R = maxIn >= 45 || !at ? radius + 10 : 20;
+    let recent = 0, before = 0;
+    for (const f of g.flashes) {
+      if (Math.abs(f[0] - ref[0]) > 0.5 || distKm(ref[0], ref[1], f[0], f[1]) > R) continue;
+      if (f[2] <= 6) recent++; else if (f[2] <= 18) before++;
+    }
+    const base = before / 2;                            // promedio por cada 6 min anteriores
+    lightning = { recent, before: Math.round(base), jump: recent >= 8 && recent >= 2 * Math.max(base, 2), age: Math.round((Date.now() - g.t) / 60000) };
+  }
+  const approaching = speed != null && speed > 5, jump = !!(lightning && lightning.jump);
+  let level = 0;
+  if (maxConf >= T.prob || (maxConf >= T.hail && jump)) level = 3;
+  else if (maxConf >= T.hail || (nearProb <= 2 * radius && approaching) || (maxConf >= T.hail - 3 && jump)) level = 2;
+  else if (maxIn >= 45 || near <= 2 * radius) level = 1;
+  const prob = level === 3 ? (jump && maxConf >= T.prob ? 4 : 3) : level;
+  return {
+    level, prob, probName: PROB[prob], maxIn,
+    nearest: isFinite(near) ? +near.toFixed(1) : null, dir: at ? bearing(lat, lon, at[0], at[1]) : null, core: at,
+    speed, eta, trend, unconfirmed: unconfirmed && level < 2,
+    fl: ctx.fl ?? null, hailT: T.hail, shift: T.shift, lightning,
+  };
+}
+
+export function message(a) {
   let m = LEVELS[a.level].txt;
   if (a.nearest != null && a.level >= 1) {
     m += ` Núcleo de granizo a ${a.nearest < 1 ? "menos de 1" : Math.round(a.nearest)} km al ${a.dir}.`;
@@ -128,22 +176,27 @@ export function message(a, radius) {
     else if (a.trend === "se aleja") m += " Se está alejando.";
     else if (a.trend === "estacionaria") m += " Casi sin moverse.";
   }
+  if (a.lightning && a.lightning.jump) m += " Los rayos aumentaron de golpe: la tormenta se está intensificando.";
+  if (a.unconfirmed) m += " Apareció un eco fuerte nuevo; se confirma con la próxima imagen del radar.";
   return m;
 }
 
-/** Descarga (con caché de 4 min en KV) y analiza el radar. */
-export async function getRadar(env, force = false) {
-  const cached = await env.KV.get("radar:latest", "json");
-  if (!force && cached && Date.now() - cached.fetched < 4 * 60 * 1000) return cached;
+/** Descarga y analiza el radar. Guarda en KV solo cuando la imagen cambia (1 escritura por imagen). */
+let MEM = null;
+export async function getRadar(env, maxAgeMs = 3 * 60 * 1000) {
+  if (MEM && Date.now() - MEM.fetched < maxAgeMs) return MEM;
+  const st = await env.KV.get("radar:state", "json");
+  if (st && Date.now() - st.fetched < maxAgeMs) return (MEM = st);
   const res = await fetch(RADAR_URL, { headers: { "User-Agent": "AlertaGranizo/1.0 (uso personal; aviso de granizo)" }, cf: { cacheTtl: 120 } });
-  if (!res.ok) throw new Error("Radar DCC no disponible (" + res.status + ")");
+  if (!res.ok) { if (st) return st; throw new Error("Radar DCC no disponible (" + res.status + ")"); }
   const lm = res.headers.get("last-modified");
   const imageTime = lm ? new Date(lm).getTime() : Date.now();
+  if (st && st.imageTime === imageTime) { st.fetched = Date.now(); return (MEM = st); }   // sin cambios: no se escribe
   const { cells } = decodeRadar(await res.arrayBuffer());
   const data = { fetched: Date.now(), imageTime, cells };
-  if (cached && cached.imageTime !== imageTime) await env.KV.put("radar:prev", JSON.stringify(cached), { expirationTtl: 3600 });
-  await env.KV.put("radar:latest", JSON.stringify(data), { expirationTtl: 3600 });
-  return data;
+  if (st && imageTime - st.imageTime <= 20 * 60000) data.prev = { imageTime: st.imageTime, cells: st.cells };
+  await env.KV.put("radar:state", JSON.stringify(data), { expirationTtl: 3600 });
+  return (MEM = data);
 }
 
 /** Radar viejo (> 30 min): radares apagados o sin actualizar. */
