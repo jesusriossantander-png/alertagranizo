@@ -179,7 +179,7 @@ let lastLevel = 0, lastNotify = 0, timer = null, alarmOn = false;
 const map = L.map("map",{zoomControl:true, attributionControl:true}).setView(point?[point.lat,point.lon]:[-33.03,-68.88], 9);
 L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:17, attribution:"© OpenStreetMap | Radar: DCC Mendoza | Satélite: NASA GIBS / NOAA GOES-19"}).addTo(map);
 let marker=null, circle=null, circle2=null, overlay=null, coreMarker=null;
-const legend = L.control({position:"bottomleft"});
+const legend = L.control({position:"topleft"});
 legend.onAdd = () => { const d=L.DomUtil.create("div","legend");
   d.innerHTML='<b>Radar</b><br><i style="background:#fac431"></i>48 dBZ<br><i style="background:#fffd01"></i>51<br><i style="background:#fe9a58"></i>54 posible granizo<br><i style="background:#fe5f05"></i>57 granizo<br><i style="background:#fd341c"></i>60+<br><b>Satélite</b><br><i style="background:#0f0"></i>-40 °C<br><i style="background:#ff0"></i>-50 °C<br><i style="background:#f00"></i>-60 °C<br><i style="background:#600"></i>-67 °C<br><i style="background:#b3339d"></i>≤ -80 °C'; return d; };
 legend.addTo(map);
