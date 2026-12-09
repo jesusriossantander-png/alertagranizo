@@ -140,3 +140,68 @@ export async function getRadar(env, force = false) {
 
 /** Radar viejo (> 30 min): radares apagados o sin actualizar. */
 export const isStale = (r) => Date.now() - r.imageTime > 30 * 60 * 1000;
+
+/* ===== Vista "radar completo": imagen transparente solo con los ecos (≥ 5 dBZ) ===== */
+const ZRGB = { 5: [72, 61, 139], 10: [0, 90, 0], 20: [0, 112, 0], 30: [8, 127, 219], 35: [28, 71, 232], 36: [110, 13, 198],
+  39: [200, 15, 134], 42: [192, 100, 135], 45: [210, 136, 59], 48: [250, 196, 49], 51: [255, 253, 1], 54: [254, 154, 88],
+  57: [254, 95, 5], 60: [253, 52, 28], 65: [190, 190, 190], 70: [211, 211, 211] };
+
+export function radarRaster(buf) {
+  const gif = new GifReader(new Uint8Array(buf));
+  const W = gif.width, H = gif.height;
+  const src = new Uint8Array(W * H * 4);
+  gif.decodeAndBlitFrameRGBA(0, src);
+  const w = PLOT.x1 - PLOT.x0 + 1, h = PLOT.y1 - PLOT.y0 + 1;
+  const Z = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const p = ((y + PLOT.y0) * W + x + PLOT.x0) * 4;
+    Z[y * w + x] = dbz(src[p], src[p + 1], src[p + 2]);
+  }
+  // Rellena los huecos finos que dejan rutas y textos del mapa (2 pasadas, valor más frecuente alrededor).
+  for (let pass = 0; pass < 2; pass++) {
+    const fill = [];
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+      if (Z[y * w + x]) continue;
+      const cnt = {}; let n = 0, best = 0, bv = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const v = (dx || dy) ? Z[(y + dy) * w + x + dx] : 0; if (!v) continue;
+        n++; cnt[v] = (cnt[v] || 0) + 1; if (cnt[v] > best) { best = cnt[v]; bv = v; }
+      }
+      if (n >= 4) fill.push(y * w + x, bv);
+    }
+    for (let i = 0; i < fill.length; i += 2) Z[fill[i]] = fill[i + 1];
+  }
+  const out = new Uint8Array(w * h * 4);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const z = Z[y * w + x]; if (!z) continue;
+    let n = 0;   // quita textos y líneas finas del mapa
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && Z[(y + dy) * w + x + dx]) n++;
+    if (n < 3) continue;
+    const c = ZRGB[z], o = (y * w + x) * 4;
+    out[o] = c[0]; out[o + 1] = c[1]; out[o + 2] = c[2]; out[o + 3] = 255;
+  }
+  const [north, west] = pxToLatLon(PLOT.x0 - 0.5, PLOT.y0 - 0.5);
+  const [south, east] = pxToLatLon(PLOT.x1 + 0.5, PLOT.y1 + 0.5);
+  return { w, h, rgba: out, bounds: [[south, west], [north, east]] };
+}
+
+// Codificador PNG mínimo (RGBA, sin filtro) con CompressionStream.
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(bytes) { let c = 0xffffffff; for (const b of bytes) c = CRC[(c ^ b) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+function chunk(type, data) {
+  const out = new Uint8Array(12 + data.length), dv = new DataView(out.buffer);
+  dv.setUint32(0, data.length); out.set(new TextEncoder().encode(type), 4); out.set(data, 8);
+  dv.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)));
+  return out;
+}
+export async function encodePNG(w, h, rgba) {
+  const raw = new Uint8Array((w * 4 + 1) * h);
+  for (let y = 0; y < h; y++) raw.set(rgba.subarray(y * w * 4, (y + 1) * w * 4), y * (w * 4 + 1) + 1);
+  const z = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream("deflate"))).arrayBuffer());
+  const ihdr = new Uint8Array(13), dv = new DataView(ihdr.buffer);
+  dv.setUint32(0, w); dv.setUint32(4, h); ihdr[8] = 8; ihdr[9] = 6;
+  const parts = [new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", z), chunk("IEND", new Uint8Array())];
+  const png = new Uint8Array(parts.reduce((s, p) => s + p.length, 0)); let o = 0;
+  for (const p of parts) { png.set(p, o); o += p.length; }
+  return png;
+}

@@ -38,6 +38,8 @@
   dialog menu{display:flex;gap:8px;padding:0;margin:18px 0 0}
   dialog menu button{flex:1;padding:12px;border-radius:10px;border:0;font-weight:600;cursor:pointer}
   .note{font-size:12px;color:var(--mut);line-height:1.4;margin-top:10px}
+  .viewbtn{background:#fff;color:#0f172a;border:0;border-radius:10px;padding:9px 12px;font-weight:700;font-size:14px;box-shadow:0 1px 5px rgba(0,0,0,.35);cursor:pointer}
+  .leaflet-image-layer.radar{image-rendering:pixelated}
   .legend{background:rgba(15,23,42,.85);color:#e2e8f0;padding:6px 8px;border-radius:8px;font-size:11px;line-height:1.5}
   .legend i{display:inline-block;width:12px;height:10px;margin-right:4px;vertical-align:middle}
 </style>
@@ -181,6 +183,30 @@ const legend = L.control({position:"bottomleft"});
 legend.onAdd = () => { const d=L.DomUtil.create("div","legend");
   d.innerHTML='<b>Radar</b><br><i style="background:#fac431"></i>48 dBZ<br><i style="background:#fffd01"></i>51<br><i style="background:#fe9a58"></i>54 posible granizo<br><i style="background:#fe5f05"></i>57 granizo<br><i style="background:#fd341c"></i>60+<br><b>Satélite</b><br><i style="background:#0f0"></i>-40 °C<br><i style="background:#ff0"></i>-50 °C<br><i style="background:#f00"></i>-60 °C<br><i style="background:#600"></i>-67 °C<br><i style="background:#b3339d"></i>≤ -80 °C'; return d; };
 legend.addTo(map);
+let fullView = LS.get("fullView", true), fullLayer=null;
+const LEG_HAIL = '<b>Radar</b><br><i style="background:#fac431"></i>48 dBZ<br><i style="background:#fffd01"></i>51<br><i style="background:#fe9a58"></i>54 posible granizo<br><i style="background:#fe5f05"></i>57 granizo<br><i style="background:#fd341c"></i>60+';
+const LEG_FULL = '<b>Radar dBZ</b><br>' + [[70,"#d3d3d3"],[65,"#bebebe"],[60,"#fd341c"],[57,"#fe5f05"],[54,"#fe9a58"],[51,"#fffd01"],[48,"#fac431"],[45,"#d2883b"],[42,"#c06487"],[39,"#c80f86"],[36,"#6e0dc6"],[35,"#1c47e8"],[30,"#087fdb"],[20,"#007000"],[10,"#005a00"],[5,"#483d8b"]]
+  .map(([z,c])=>`<i style="background:${c}"></i>${z}${z===54?" granizo posible":z===57?" granizo":""}`).join("<br>");
+function setLegend(){ const d=document.querySelector(".legend"); if (d) d.innerHTML = fullView ? LEG_FULL : LEG_HAIL; }
+const viewCtl = L.control({position:"topright"});
+viewCtl.onAdd = () => { const b=L.DomUtil.create("button","viewbtn"); b.id="btnView"; L.DomEvent.disableClickPropagation(b);
+  b.onclick = () => { fullView=!fullView; LS.set("fullView",fullView); updateView(); }; return b; };
+viewCtl.addTo(map);
+async function loadFull(){
+  try{
+    const m = await (await fetch("/api/radar",{cache:"no-store"})).json();
+    if (m.error) return;
+    if (fullLayer) map.removeLayer(fullLayer);
+    fullLayer = L.imageOverlay(m.url, m.bounds, {opacity:.75, className:"radar", interactive:false});
+    if (fullView) fullLayer.addTo(map);
+  }catch(e){}
+}
+function updateView(){
+  document.getElementById("btnView").textContent = fullView ? "🎯 Solo granizo" : "🌈 Radar completo";
+  setLegend();
+  if (fullView){ if (radarLayer) map.removeLayer(radarLayer); if (fullLayer) fullLayer.addTo(map); else loadFull(); }
+  else { if (fullLayer) map.removeLayer(fullLayer); if (radarLayer) radarLayer.addTo(map); }
+}
 
 function drawPoint(){
   if (!point) return;
@@ -328,12 +354,14 @@ async function check(){
     r = await res.json();
     if (!res.ok || r.error) throw new Error(r.error||"radar no disponible");
   }catch(e){ r=null; }
-  if (!r || r.stale){ if (radarLayer){ map.removeLayer(radarLayer); radarLayer=null; } return checkSatellite(); }
+  if (!r || r.stale){ if (radarLayer){ map.removeLayer(radarLayer); radarLayer=null; } if (fullLayer){ map.removeLayer(fullLayer); fullLayer=null; } return checkSatellite(); }
 
   if (overlay){ map.removeLayer(overlay); overlay=null; }
   if (radarLayer) map.removeLayer(radarLayer);
   const rend = L.canvas({padding:0.3});
-  radarLayer = L.layerGroup(r.cells.map(([la,lo,z]) => L.circle([la,lo],{renderer:rend, radius:420, stroke:false, fillColor:ZCOL(z), fillOpacity:.85}))).addTo(map);
+  radarLayer = L.layerGroup(r.cells.map(([la,lo,z]) => L.circle([la,lo],{renderer:rend, radius:420, stroke:false, fillColor:ZCOL(z), fillOpacity:.85})));
+  if (!fullView) radarLayer.addTo(map);
+  loadFull();
   if (coreMarker){ map.removeLayer(coreMarker); coreMarker=null; }
   if (r.core && r.level>=1) coreMarker=L.circleMarker(r.core,{radius:9,color:"#fff",weight:2,fillColor:"#dc2626",fillOpacity:.9}).bindTooltip("Núcleo de granizo más cercano").addTo(map);
   drawPoint();
@@ -472,6 +500,7 @@ document.getElementById("cSave").onclick=e=>{ e.preventDefault();
 document.addEventListener("visibilitychange",()=>{ if (document.visibilityState==="visible"){ keepAwake(); if (point) check(); }});
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
+updateView(); loadFull();
 
 /* Arranque */
 if (point){ drawPoint(); schedule(); check(); syncPush(); }
