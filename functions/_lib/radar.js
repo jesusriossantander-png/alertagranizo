@@ -37,7 +37,7 @@ export function pxToLatLon(x, y) {
   return [lat, lon];
 }
 
-/** Decodifica el GIF y devuelve las celdas con ≥ 45 dBZ: [[lat, lon, dbz], ...] */
+/** Decodifica el GIF y devuelve las celdas con ≥ 45 dBZ: [[lat, lon, dbz, x, y], ...] */
 export function decodeRadar(buf) {
   const gif = new GifReader(new Uint8Array(buf));
   const w = gif.width, h = gif.height;
@@ -58,7 +58,7 @@ export function decodeRadar(buf) {
       if ((dx || dy) && Z[(y + dy) * w + x + dx] >= 42) n++;
     if (n < 3) continue;
     const [lat, lon] = pxToLatLon(x, y);
-    cells.push([+lat.toFixed(4), +lon.toFixed(4), z]);
+    cells.push([+lat.toFixed(4), +lon.toFixed(4), z, x, y]);   // x,y = pixel (para dibujar zonas)
   }
   return { w, h, cells };
 }
