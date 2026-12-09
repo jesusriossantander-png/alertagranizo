@@ -1,5 +1,5 @@
 // Service worker: app instalable + avisos con la app cerrada o el celular bloqueado.
-const CACHE = "granizo-v8";
+const CACHE = "granizo-v9";
 const SHELL = ["./", "index.html", "manifest.webmanifest", "icon-192.png", "badge-96.png"];
 
 self.addEventListener("install", e => {
