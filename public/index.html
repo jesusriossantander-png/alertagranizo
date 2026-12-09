@@ -188,7 +188,10 @@ const LEG_HAIL = '<b>Radar</b><br><i style="background:#fac431"></i>48 dBZ<br><i
 const LEG_FULL = '<b>Radar dBZ</b><br>' + [[70,"#d3d3d3"],[65,"#bebebe"],[60,"#fd341c"],[57,"#fe5f05"],[54,"#fe9a58"],[51,"#fffd01"],[48,"#fac431"],[45,"#d2883b"],[42,"#c06487"],[39,"#c80f86"],[36,"#6e0dc6"],[35,"#1c47e8"],[30,"#087fdb"],[20,"#007000"],[10,"#005a00"],[5,"#483d8b"]]
   .map(([z,c])=>`<i style="background:${c}"></i>${z}${z===54?" granizo posible":z===57?" granizo":""}`).join("<br>");
 const LEG_ZONE = '<br><i style="background:rgba(239,68,68,.45);outline:2px solid #7f1d1d"></i>Zona con granizo';
-function setLegend(){ const d=document.querySelector(".legend"); if (d) d.innerHTML = (fullView ? LEG_FULL : LEG_HAIL) + LEG_ZONE; }
+let legOpen = LS.get("legOpen", false);
+function setLegend(){ const d=document.querySelector(".legend"); if (!d) return;
+  d.innerHTML = legOpen ? (fullView ? LEG_FULL : LEG_HAIL) + LEG_ZONE + '<br><small>tocar para cerrar</small>' : '<b>Leyenda ▸</b>';
+  d.style.cursor="pointer"; d.onclick=()=>{ legOpen=!legOpen; LS.set("legOpen",legOpen); setLegend(); }; L.DomEvent.disableClickPropagation(d); }
 const viewCtl = L.control({position:"topright"});
 viewCtl.onAdd = () => { const b=L.DomUtil.create("button","viewbtn"); b.id="btnView"; L.DomEvent.disableClickPropagation(b);
   b.onclick = () => { fullView=!fullView; LS.set("fullView",fullView); updateView(); }; return b; };
@@ -368,7 +371,10 @@ function drawHail(list){
 }
 const ZCOL = z => z>=60?"#fd341c":z>=57?"#fe5f05":z>=54?"#fe9a58":z>=51?"#fffd01":"#fac431";
 async function check(){
-  if (!point) return;
+  if (!point){   // sin punto: igual mostrar el radar y las zonas con granizo
+    try{ const c=map.getCenter(); const r=await (await fetch(`/api/check?lat=${c.lat}&lon=${c.lng}&r=20`,{cache:"no-store"})).json(); if (!r.error) drawHail(r.hail); }catch(e){}
+    loadFull(); return;
+  }
   setStatus(null,"Revisando radar…","");
   let r=null;
   try{
@@ -526,6 +532,7 @@ updateView(); loadFull();
 
 /* Arranque */
 if (point){ drawPoint(); schedule(); check(); syncPush(); }
+else { schedule(); check(); }
 else {
   setStatus(null,"Tocá «Usar mi GPS» para fijar el punto a vigilar.","");
 }
