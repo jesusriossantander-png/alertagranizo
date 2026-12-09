@@ -60,6 +60,7 @@
   <button id="btnNow">🔄 Revisar ahora</button>
   <button id="ack">🔕 Silenciar</button>
 </div>
+<div class="row"><button id="btnTest">🔔 Probar aviso</button></div>
 
 <dialog id="cfg">
   <h3 style="margin:0">Ajustes</h3>
@@ -423,6 +424,18 @@ document.getElementById("btnGps").onclick = async () => {
 };
 document.getElementById("btnNow").onclick = () => { if (!point) document.getElementById("btnGps").click(); else check(); };
 document.getElementById("ack").onclick = stopAlarm;
+document.getElementById("btnTest").onclick = async () => {
+  const b = document.getElementById("btnTest"); b.disabled = true; b.textContent = "Enviando…";
+  try{
+    if ("Notification" in window && Notification.permission!=="granted") await Notification.requestPermission();
+    await syncPush();
+    const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription();
+    if (!sub) throw new Error("Primero tocá «Usar mi GPS» y aceptá las notificaciones.");
+    const r = await (await fetch("/api/test",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({endpoint:sub.endpoint})})).json();
+    b.textContent = r.ok ? "✅ Enviado: bloqueá el celular y esperá" : "⚠️ " + (r.error || "No se pudo enviar");
+  }catch(e){ b.textContent = "⚠️ " + e.message; }
+  setTimeout(()=>{ b.disabled=false; b.textContent="🔔 Probar aviso"; }, 8000);
+};
 
 const dlg=document.getElementById("cfg");
 document.getElementById("btnCfg").onclick=()=>{
