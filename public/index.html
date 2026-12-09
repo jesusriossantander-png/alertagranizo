@@ -532,10 +532,7 @@ updateView(); loadFull();
 
 /* Arranque */
 if (point){ drawPoint(); schedule(); check(); syncPush(); }
-else { schedule(); check(); }
-else {
-  setStatus(null,"Tocá «Usar mi GPS» para fijar el punto a vigilar.","");
-}
+else { setStatus(null,"Tocá «Usar mi GPS» para fijar el punto a vigilar.",""); schedule(); check(); }
 </script>
 </body>
 </html>
