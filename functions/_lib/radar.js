@@ -57,6 +57,14 @@ export function decodeRadar(buf) {
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++)
       if ((dx || dy) && Z[(y + dy) * w + x + dx] >= 42) n++;
     if (n < 3) continue;
+    // Filtro anti-ecos de terreno: un núcleo real está dentro de una tormenta.
+    // En un cuadrado de 9×9 px (~6 km) tiene que haber al menos 30 px con eco ≥ 20 dBZ.
+    let around = 0;
+    for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+      const yy = y + dy, xx = x + dx;
+      if (yy >= PLOT.y0 && yy <= PLOT.y1 && xx >= PLOT.x0 && xx <= PLOT.x1 && Z[yy * w + xx] >= 20) around++;
+    }
+    if (around < 30) continue;
     const [lat, lon] = pxToLatLon(x, y);
     cells.push([+lat.toFixed(4), +lon.toFixed(4), z, x, y]);   // x,y = pixel (para dibujar zonas)
   }
